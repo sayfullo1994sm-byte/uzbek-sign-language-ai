@@ -1,0 +1,5 @@
+imo_ishora_videos/
+venv/
+__pycache__/
+*.log
+temp_*.mp4

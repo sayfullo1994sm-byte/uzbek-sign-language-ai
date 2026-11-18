@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<title>3D Imo-ishora Avatar Tarjimon</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
+  body { background: #0f172a; color: #f8fafc; overflow: hidden; display: flex; height: 100vh; }
+  #sidebar { width: 380px; background: #1e293b; padding: 20px; display: flex; flex-direction: column; gap: 15px; border-right: 1px solid #334155; z-index: 10; }
+  h2 { font-size: 20px; color: #38bdf8; }
+  .desc { font-size: 13px; color: #94a3b8; line-height: 1.4; }
+  .input-group { display: flex; flex-direction: column; gap: 8px; }
+  label { font-size: 13px; font-weight: 600; color: #cbd5e1; }
+  input[type="text"] { padding: 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 15px; outline: none; }
+  input[type="text"]:focus { border-color: #38bdf8; }
+  .btn-row { display: flex; gap: 10px; }
+  button { flex: 1; padding: 11px; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; transition: 0.2s; }
+  .btn-primary { background: #0284c7; color: white; }
+  .btn-primary:hover { background: #0369a1; }
+  .btn-sec { background: #334155; color: #e2e8f0; }
+  .btn-sec:hover { background: #475569; }
+  #word-list { flex: 1; overflow-y: auto; background: #0f172a; border-radius: 8px; border: 1px solid #334155; padding: 6px; }
+  .word-item { padding: 8px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; font-size: 14px; border-bottom: 1px solid #1e293b; }
+  .word-item:hover { background: #1e293b; color: #38bdf8; }
+  .cat-badge { font-size: 11px; color: #64748b; background: #1e293b; padding: 2px 6px; border-radius: 4px; }
+  #canvas-container { flex: 1; position: relative; background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%); }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #hud { position: absolute; top: 20px; left: 20px; background: rgba(15, 23, 42, 0.85); padding: 14px 22px; border-radius: 12px; border: 1px solid #334155; pointer-events: none; }
+  #current-word { font-size: 28px; font-weight: 700; color: #4ade80; }
+  #status-bar { font-size: 13px; color: #94a3b8; margin-top: 4px; }
+  .controls-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>3D Imo-ishora Avatar</h2>
+  <p class="desc">So'z yoki gap yozing — 3D avatar ularni ketma-ket imo-ishora bilan ko'rsatib beradi.</p>
+  <div class="input-group">
+    <label>Matn yoki so'zlar ketma-ketligi:</label>
+    <input type="text" id="sentenceInput" placeholder="Masalan: Bahor, Yoz, Kuz, Qish" value="Kuz">
+    <div class="btn-row">
+      <button class="btn-primary" id="playBtn">▶ Ijro etish</button>
+      <button class="btn-sec" id="clearBtn">Tozalash</button>
+    </div>
+  </div>
+  <div class="controls-row">
+    <label>Harakat tezligi: <span id="speedVal">1.0x</span></label>
+    <input type="range" id="speedRange" min="0.25" max="2.0" step="0.25" value="1.0">
+  </div>
+  <div class="input-group" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+    <label>Lug'atdan qidirish (<span id="countSpan">0</span> ta so'z):</label>
+    <input type="text" id="searchBox" placeholder="So'zni qidiring...">
+    <div id="word-list"></div>
+  </div>
+</div>
+
+<div id="canvas-container">
+  <div id="hud">
+    <div id="current-word">Yuklanmoqda...</div>
+    <div id="status-bar">360° aylantirish: Sichqoncha chap tugmasi | Zoom: G'ildirak</div>
+  </div>
+  <canvas id="stage"></canvas>
+</div>
+
+<script>
+// ==========================================
+// 1. MUSTAQIL 3D DVIGATEL (ZERO-DEPENDENCY)
+// ==========================================
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+
+let rotY = 0.0, rotX = 0.08, zoom = 1.0;
+let isDragging = false, prevX = 0, prevY = 0;
+
+function resizeCanvas() {
+  canvas.width = canvas.parentElement.clientWidth * window.devicePixelRatio;
+  canvas.height = canvas.parentElement.clientHeight * window.devicePixelRatio;
+  ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+canvas.addEventListener('mousedown', e => { isDragging = true; prevX = e.clientX; prevY = e.clientY; });
+window.addEventListener('mouseup', () => isDragging = false);
+window.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  rotY += (e.clientX - prevX) * 0.008;
+  rotX = Math.max(-0.8, Math.min(0.8, rotX + (e.clientY - prevY) * 0.008));
+  prevX = e.clientX; prevY = e.clientY;
+});
+canvas.addEventListener('wheel', e => {
+  zoom = Math.max(0.5, Math.min(2.2, zoom - e.deltaY * 0.001));
+});
+
+function project3D(x, y, z, w, h) {
+  // Y o'qi bo'yicha aylantirish
+  const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+  let x1 = x * cosY - z * sinY;
+  let z1 = x * sinY + z * cosY;
+  // X o'qi bo'yicha aylantirish
+  const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+  let y2 = y * cosX - z1 * sinX;
+  let z2 = y * sinX + z1 * cosX;
+
+  const fov = 520 * zoom;
+  const dist = 3.2 + z2;
+  const scale = fov / Math.max(0.5, dist);
+  return {
+    sx: w / 2 + x1 * scale,
+    sy: h / 2 + y2 * scale - 30,
+    z: z2,
+    scale: scale
+  };
+}
+
+const POSE_CONNS = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24]];
+const HAND_CONNS = [
+  [0,1],[1,2],[2,3],[3,4], [0,5],[5,6],[6,7],[7,8], [0,9],[9,10],[10,11],[11,12],
+  [0,13],[13,14],[14,15],[15,16], [0,17],[17,18],[18,19],[19,20], [5,9],[9,13],[13,17],[0,17]
+];
+const FACE_CONNS = [[0,2],[2,1],[1,3],[3,0], [4,6],[6,5],[5,7],[7,4], [8,9],[9,10], [11,12],[12,13]];
+
+function drawCylinder2D(p1, p2, thickness, color) {
+  ctx.beginPath();
+  ctx.moveTo(p1.sx, p1.sy);
+  ctx.lineTo(p2.sx, p2.sy);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = thickness * ((p1.scale + p2.scale) / 360);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+}
+
+function drawJoint2D(p, radius, color) {
+  ctx.beginPath();
+  ctx.arc(p.sx, p.sy, Math.max(1.5, radius * (p.scale / 180)), 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function renderAvatarFrame(frame) {
+  const w = canvas.parentElement.clientWidth;
+  const h = canvas.parentElement.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+
+  // 3D Pol to'ri (Grid)
+  ctx.lineWidth = 1;
+  for (let i = -2; i <= 2; i += 0.5) {
+    const a = project3D(i, 1.3, -1.5, w, h), b = project3D(i, 1.3, 1.5, w, h);
+    const c = project3D(-2, 1.3, i * 0.75, w, h), d = project3D(2, 1.3, i * 0.75, w, h);
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+    ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.lineTo(d.sx, d.sy); ctx.stroke();
+  }
+
+  if (!frame || frame.length < 300) return;
+
+  // 1. Pose nuqtalari (0..132)
+  const pose = [];
+  for (let i = 0; i < 33; i++) {
+    pose.push(project3D(frame[i*4], frame[i*4+1], frame[i*4+2]*0.6, w, h));
+  }
+
+  // Chap va O'ng qo'l nuqtalari
+  const lh = [], rh = [];
+  let lhActive = false, rhActive = false;
+  for (let i = 0; i < 21; i++) {
+    const bl = 132 + i*3, br = 195 + i*3;
+    if (Math.abs(frame[bl]) > 0.001 || Math.abs(frame[bl+1]) > 0.001) lhActive = true;
+    if (Math.abs(frame[br]) > 0.001 || Math.abs(frame[br+1]) > 0.001) rhActive = true;
+    lh.push(project3D(frame[bl], frame[bl+1], frame[bl+2]*0.6, w, h));
+    rh.push(project3D(frame[br], frame[br+1], frame[br+2]*0.6, w, h));
+  }
+  if (lhActive) pose[15] = lh[0];
+  if (rhActive) pose[16] = rh[0];
+
+  // Bosh ovali
+  const headCenter = project3D(frame[0], frame[1] - 0.05, frame[2]*0.6, w, h);
+  ctx.beginPath();
+  ctx.ellipse(headCenter.sx, headCenter.sy, 0.24 * headCenter.scale, 0.30 * headCenter.scale, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(71, 85, 105, 0.45)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#64748b';
+  ctx.stroke();
+
+  // Gavda to'ldiruvchisi (Torso)
+  ctx.beginPath();
+  ctx.moveTo(pose[11].sx, pose[11].sy);
+  ctx.lineTo(pose[12].sx, pose[12].sy);
+  ctx.lineTo(pose[24].sx, pose[24].sy);
+  ctx.lineTo(pose[23].sx, pose[23].sy);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+  ctx.fill();
+
+  // Pose suyaklari
+  POSE_CONNS.forEach(([a, b]) => drawCylinder2D(pose[a], pose[b], 12, '#38bdf8'));
+  [11,12,13,14,15,16,23,24].forEach(i => drawJoint2D(pose[i], 7, '#f8fafc'));
+
+  // Ko'z va qoshlar (258..300)
+  const face = [];
+  for (let i = 0; i < 14; i++) {
+    const bf = 258 + i*3;
+    face.push(project3D(frame[bf], frame[bf+1], frame[bf+2]*0.6, w, h));
+  }
+  FACE_CONNS.forEach(([a, b]) => drawCylinder2D(face[a], face[b], 3.5, '#facc15'));
+
+  // Chap qo'l (Yashil)
+  if (lhActive) {
+    HAND_CONNS.forEach(([a, b]) => drawCylinder2D(lh[a], lh[b], 5.5, '#4ade80'));
+    lh.forEach(p => drawJoint2D(p, 3.8, '#ffffff'));
+  }
+
+  // O'ng qo'l (Qizil-pushti)
+  if (rhActive) {
+    HAND_CONNS.forEach(([a, b]) => drawCylinder2D(rh[a], rh[b], 5.5, '#f43f5e'));
+    rh.forEach(p => drawJoint2D(p, 3.8, '#ffffff'));
+  }
+}
+
+// ==========================================
+// 2. SO'ZLARNI YUKLASH VA IJRO ETISH
+// ==========================================
+let playbackQueue = [], currentSeq = null, frameCursor = 0, speed = 1.0;
+
+function blendFrames(frameA, frameB, steps = 10) {
+  return Array.from({ length: steps }, (_, s) => {
+    const alpha = (s + 1) / (steps + 1);
+    return frameA.map((v, i) => v * (1 - alpha) + frameB[i] * alpha);
+  });
+}
+
+async function playSentence(text) {
+  if (!text.trim()) return;
+  const rawParts = text.split(/[,]+|\s{2,}/).map(s => s.trim()).filter(Boolean);
+  let tokens = rawParts.length > 1 ? rawParts : [text.trim()];
+
+  const resCheck = await fetch(`/api/word?q=${encodeURIComponent(tokens[0])}`);
+  if (tokens.length === 1 && !resCheck.ok && text.includes(' ')) {
+    tokens = text.split(/\s+/).map(s => s.trim()).filter(Boolean);
+  }
+
+  playbackQueue = [];
+  let prevLastFrame = null;
+
+  for (const t of tokens) {
+    const res = await fetch(`/api/word?q=${encodeURIComponent(t)}`);
+    if (!res.ok) continue;
+    const data = await res.json();
+    if (prevLastFrame && data.frames.length > 0) {
+      playbackQueue.push({ word: `${data.word} (o'tish...)`, frames: blendFrames(prevLastFrame, data.frames[0], 10) });
+    }
+    playbackQueue.push({ word: `${data.word} [${data.category}]`, frames: data.frames });
+    prevLastFrame = data.frames[data.frames.length - 1];
+  }
+
+  if (playbackQueue.length > 0) {
+    currentSeq = playbackQueue.shift();
+    frameCursor = 0;
+    document.getElementById('current-word').textContent = currentSeq.word;
+  } else {
+    document.getElementById('current-word').textContent = "So'z topilmadi!";
+  }
+}
+
+let allWords = [];
+async function initWords() {
+  try {
+    const res = await fetch('/api/words');
+    allWords = await res.json();
+    document.getElementById('countSpan').textContent = allWords.length;
+    renderWordList('');
+    playSentence(document.getElementById('sentenceInput').value || 'Kuz');
+  } catch (err) {
+    document.getElementById('current-word').textContent = "Server bilan aloqa yo'q!";
+  }
+}
+
+function renderWordList(filter) {
+  const listEl = document.getElementById('word-list');
+  listEl.innerHTML = '';
+  const q = filter.toLowerCase();
+  allWords.filter(item => item.word.toLowerCase().includes(q)).slice(0, 200).forEach(item => {
+    const div = document.createElement('div');
+    div.className = 'word-item';
+    div.innerHTML = `<span>${item.word}</span><span class="cat-badge">${item.category}</span>`;
+    div.onclick = () => {
+      document.getElementById('sentenceInput').value = item.word;
+      playSentence(item.word);
+    };
+    listEl.appendChild(div);
+  });
+}
+
+document.getElementById('searchBox').oninput = (e) => renderWordList(e.target.value);
+document.getElementById('playBtn').onclick = () => playSentence(document.getElementById('sentenceInput').value);
+document.getElementById('clearBtn').onclick = () => { document.getElementById('sentenceInput').value = ''; };
+document.getElementById('sentenceInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') playSentence(e.target.value);
+});
+document.getElementById('speedRange').oninput = (e) => {
+  speed = parseFloat(e.target.value);
+  document.getElementById('speedVal').textContent = speed.toFixed(2) + 'x';
+};
+
+let lastTime = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  if (currentSeq && (now - lastTime) >= (33 / speed)) {
+    lastTime = now;
+    if (frameCursor < currentSeq.frames.length) {
+      renderAvatarFrame(currentSeq.frames[frameCursor++]);
+    } else if (playbackQueue.length > 0) {
+      currentSeq = playbackQueue.shift();
+      frameCursor = 0;
+      document.getElementById('current-word').textContent = currentSeq.word;
+    } else {
+      frameCursor = 0;
+    }
+  } else if (currentSeq && currentSeq.frames.length > 0) {
+    // Sichqoncha bilan aylantirganda darhol yangilanishi uchun
+    renderAvatarFrame(currentSeq.frames[Math.min(frameCursor, currentSeq.frames.length - 1)]);
+  }
+}
+
+initWords();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
